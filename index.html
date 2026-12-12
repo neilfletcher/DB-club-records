@@ -4080,6 +4080,8 @@
   }
 
   function leagueRoundOf(e) { return e.code ? e.code.replace(/_compound|_triple/g, "") : null; }
+  // The Quiver Shiver's Worcester counts the 5-Spot (compound) face too, as the Worcester league does.
+  function quiverRoundOf(e) { const k = leagueRoundOf(e); return k === "worcester_5_centre" ? "worcester" : k; }
   function inWinter(e, year) { return winterOf(e.date) === year; }
 
   // One row per archer: their best adjusted score in the season across the
@@ -4168,7 +4170,7 @@
     const by = {};
     leagueEntries().forEach(function (e) {
       if (e.score === null || !e.code || !inWinter(e, year)) return;
-      const idx = QUIVER_ROUNDS.findIndex(function (q) { return leagueRoundOf(e) === q[1]; });
+      const idx = QUIVER_ROUNDS.findIndex(function (q) { return quiverRoundOf(e) === q[1]; });
       if (idx === -1) return;
       const k = e.member.id;
       by[k] = by[k] || { m: e.member, shots: [{}, {}, {}, {}] };
@@ -4180,14 +4182,17 @@
         let pick = null;
         Object.keys(perBow).forEach(function (bow) {
           const list = perBow[bow];
-          const top = list.reduce(function (a, b) { return b.score > a.score ? b : a; });
           const hh = handicapAt(x.m, bow, whenEnd), h = hh ? hh.h : null;
+          // Each face uses its own handicap table, so with both Worcester faces
+          // in the list the better adjusted score wins, not the higher raw one.
+          const adjOf = function (s) {
+            const i = AGB.round(s.code);
+            if (h !== null && i && i.table) return s.score + 1440 - i.table[Math.max(0, Math.min(i.table.length - 1, Math.round(h)))];
+            return s.hcAdjusted !== undefined ? s.hcAdjusted : null;
+          };
+          const top = list.reduce(function (a, b) { const xa = adjOf(a), xb = adjOf(b); return (xb !== null && (xa === null || xb > xa)) || (xa === xb && b.score > a.score) ? b : a; });
           const info = AGB.round(top.code);
-          let adj = null;
-          if (h !== null && info && info.table) {
-            const hi = Math.max(0, Math.min(info.table.length - 1, Math.round(h)));
-            adj = top.score + 1440 - info.table[hi];
-          } else if (top.hcAdjusted !== null) adj = top.hcAdjusted;
+          const adj = adjOf(top);
           if (adj === null) return;
           const c = { e: top, bow: bow, n: list.length, adj: adj, early: !!(hh && hh.early && h !== null && info && info.table), h: h };
           if (!pick || c.n > pick.n || (c.n === pick.n && c.adj > pick.adj)) pick = c;
